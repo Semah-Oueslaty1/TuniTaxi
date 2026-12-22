@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>TuniTaksi | تطبيق التاكسي التونسي - Client & Chauffeur</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            taxi: { yellow: '#FFCE00', hover: '#F2C200', soft: '#FFF9DB', dark: '#111827', slate: '#1F2937', emerald: '#10B981' }
+          },
+          fontFamily: { ar: ['Cairo', 'sans-serif'], fr: ['"Plus Jakarta Sans"', 'sans-serif'] },
+          boxShadow: {
+            'float': '0 10px 30px -5px rgba(17, 24, 39, 0.18)',
+            'sheet': '0 -12px 35px -5px rgba(17, 24, 39, 0.16)',
+            'taxi': '0 8px 24px -4px rgba(255, 206, 0, 0.5)'
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; padding: 0; width: 100vw; height: 100dvh; overflow: hidden; font-family: 'Cairo', sans-serif; background-color: #e6ecf2; }
+    html[dir="ltr"] body { font-family: 'Plus Jakarta Sans', sans-serif; }
+    .map-fallback-grid {
+      background-color: #e8eef4;
+      background-image:
+        linear-gradient(to right, rgba(17, 24, 39, 0.06) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(17, 24, 39, 0.06) 1px, transparent 1px),
+        radial-gradient(circle at 50% 45%, rgba(255, 206, 0, 0.14), transparent 60%);
+      background-size: 40px 40px, 40px 40px, 100% 100%;
+    }
+    @keyframes popIn { 0% { transform: scale(0.9) translateY(16px); opacity: 0; } 100% { transform: scale(1) translateY(0); opacity: 1; } }
+    .animate-pop { animation: popIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    @keyframes toastIn { 0% { transform: translate(-50%, -16px); opacity: 0; } 100% { transform: translate(-50%, 0); opacity: 1; } }
+    .animate-toast { animation: toastIn 0.22s ease-out forwards; }
+    .tn-plate { background: #111827; color: #ffffff; border: 1.5px solid #374151; font-variant-numeric: tabular-nums; letter-spacing: 0.5px; }
+    .leaflet-container { width: 100%; height: 100%; background: #e8eef4; font-family: inherit; z-index: 0; }
+    .leaflet-control-attribution { font-size: 9px !important; opacity: 0.65; }
+    .taxi-marker-wrap { background: transparent; border: none; }
+    .card-3d-icon { filter: drop-shadow(0 6px 8px rgba(17, 24, 39, 0.22)); transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1); }
+    .veh-card:hover .card-3d-icon, .veh-card.active-veh .card-3d-icon { transform: translateY(-3px) scale(1.06); }
+    @keyframes splashLoad { 0% { width: 0%; } 100% { width: 100%; } }
+    .splash-bar { animation: splashLoad 1.45s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+    @keyframes floatLogo { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-6px); } }
+    .logo-float { animation: floatLogo 2.4s ease-in-out infinite; }
+    #splash-screen.splash-dismissed { opacity: 0 !important; pointer-events: none !important; visibility: hidden !important; display: none !important; }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden relative select-none">
+  <div id="splash-screen" onclick="window.__dismissSplash && window.__dismissSplash()" class="fixed inset-0 z-[200] flex flex-col items-center justify-center p-6 transition-opacity duration-300 cursor-pointer" style="background: radial-gradient(circle at top, #18273c 0%, #0F172A 65%, #070d16 100%);">
+    <div class="flex flex-col items-center gap-6 logo-float">
+      <div class="w-44 h-44 sm:w-52 sm:h-52 rounded-[42px] bg-[#0F172A] border border-white/10 shadow-[0_24px_60px_rgba(0,0,0,0.65)] flex flex-col items-center justify-center p-5 relative overflow-hidden">
+        <div class="text-2xl sm:text-[26px] font-black tracking-tight leading-none" dir="ltr"><span class="text-white">Tuni</span><span class="text-taxi-yellow">taxi</span></div>
+      </div>
+      <div class="w-40 h-1.5 rounded-full bg-white/10 overflow-hidden"><div class="h-full bg-taxi-yellow rounded-full splash-bar"></div></div>
+      <div class="text-[11px] font-bold text-gray-300 tracking-wide" data-i18n="splash_tagline">تطبيق التاكسي التونسي • Taxi en Tunisie</div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var dismissed = false;
+      function dismissSplash() {
+        if (dismissed) return; dismissed = true;
+        var el = document.getElementById('splash-screen');
+        if (!el) return;
+        el.style.opacity = '0'; el.style.pointerEvents = 'none'; el.classList.add('splash-dismissed');
+        setTimeout(function () { if (el && el.parentNode) el.style.display = 'none'; }, 250);
+      }
+      window.__dismissSplash = dismissSplash;
+      setTimeout(dismissSplash, 1500); setTimeout(dismissSplash, 2500);
+      window.addEventListener('load', function () { setTimeout(dismissSplash, 900); });
+    })();
+  </script>
+
+  <div class="fixed inset-0 w-full h-full z-0 map-fallback-grid">
+    <div id="leaflet-map" class="w-full h-full"></div>
+  </div>
+
+  <header class="fixed top-0 inset-x-0 z-40 px-3 pt-3 pointer-events-none">
+    <div class="max-w-lg mx-auto bg-white/90 backdrop-blur-md shadow-float rounded-2xl p-1.5 border border-white/60 flex items-center justify-between gap-2 pointer-events-auto">
+      <div class="flex items-center gap-2 ps-1.5 shrink-0">
+        <div class="w-8 h-8 rounded-xl bg-taxi-yellow flex items-center justify-center shadow-sm"><i class="fa-solid fa-taxi text-taxi-dark text-sm"></i></div>
+        <div class="font-black text-sm tracking-tight text-taxi-dark hidden sm:block">Tuni<span class="bg-taxi-yellow px-1 rounded">Taksi</span></div>
+      </div>
+      <div class="flex-1 bg-gray-100 p-1 rounded-xl grid grid-cols-2 max-w-[230px]">
+        <button id="role-btn-client" onclick="switchRole('client')" class="py-1.5 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer bg-taxi-dark text-taxi-yellow shadow-sm flex items-center justify-center gap-1.5"><i class="fa-solid fa-user"></i><span data-i18n="role_client">الحريف</span></button>
+        <button id="role-btn-driver" onclick="switchRole('driver')" class="relative py-1.5 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer text-gray-600 hover:text-gray-900 flex items-center justify-center gap-1.5"><i class="fa-solid fa-id-card-clip"></i><span data-i18n="role_driver">السائق</span><span id="driver-notif-dot" class="hidden absolute top-1 end-1.5 w-2 h-2 rounded-full bg-rose-500 animate-ping"></span></button>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button onclick="openAdminModal()" class="relative w-8 h-8 rounded-xl bg-gray-900 text-taxi-yellow flex items-center justify-center cursor-pointer"><i class="fa-solid fa-shield-halved text-xs"></i><span id="admin-pending-badge" class="hidden absolute -top-1 -end-1 w-4 h-4 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center">1</span></button>
+        <button onclick="toggleLanguage()" class="px-2.5 py-1.5 rounded-xl bg-taxi-soft border border-taxi-yellow/60 text-taxi-dark text-[11px] font-black flex items-center gap-1 cursor-pointer shrink-0"><i class="fa-solid fa-globe"></i><span id="lang-label">FR</span></button>
+      </div>
+    </div>
+  </header>
+
+  <div id="toast-box" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-[120] pointer-events-none w-max max-w-[90vw]"></div>
+
+  <div id="client-layer" class="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between pt-16">
+    <div class="px-3 pt-2 flex flex-col items-center gap-2">
+      <div class="flex items-center gap-2 bg-white/95 backdrop-blur-md p-1 rounded-2xl shadow-float border border-white/70 pointer-events-auto">
+        <button id="pin-mode-pickup" onclick="setMapPinMode('pickup')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold bg-emerald-600 text-white cursor-pointer flex items-center gap-1"><i class="fa-solid fa-circle-dot"></i><span data-i18n="mode_pickup">نقطة الانطلاق</span></button>
+        <button id="pin-mode-dropoff" onclick="setMapPinMode('dropoff')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold text-gray-700 cursor-pointer flex items-center gap-1"><i class="fa-solid fa-location-dot"></i><span data-i18n="mode_dropoff">نقطة الوجهة</span></button>
+        <button onclick="locateMe()" class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold bg-taxi-yellow text-taxi-dark cursor-pointer flex items-center gap-1"><i class="fa-solid fa-location-crosshairs"></i><span data-i18n="locate_me">موقعي</span></button>
+      </div>
+    </div>
+    <div class="px-3 pb-3 max-w-lg w-full mx-auto pointer-events-auto">
+      <div class="bg-white/96 backdrop-blur-xl rounded-[28px] shadow-sheet border border-white/80 p-3.5 space-y-3">
+        <div class="bg-gray-50 rounded-2xl border border-gray-200 divide-y divide-gray-200">
+          <div class="flex items-center gap-2.5 px-3 py-2"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span><select id="pickup-select" onchange="updateRouteFromSelect()" class="w-full bg-transparent text-xs font-bold outline-none"></select></div>
+          <div class="flex items-center gap-2.5 px-3 py-2"><i class="fa-solid fa-location-dot text-taxi-dark text-sm"></i><select id="dropoff-select" onchange="updateRouteFromSelect()" class="w-full bg-transparent text-xs font-bold outline-none"></select></div>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <button onclick="selectVehicle('standard')" id="veh-standard" class="veh-card active-veh px-2 py-2.5 rounded-2xl border-2 border-taxi-dark bg-taxi-soft text-center cursor-pointer"><div class="text-xs font-black">Tunitaxi</div><div id="price-standard" class="text-[11px] font-black mt-1">10.500 د.ت</div></button>
+          <button onclick="selectVehicle('comfort')" id="veh-comfort" class="veh-card px-2 py-2.5 rounded-2xl border-2 border-gray-100 bg-white text-center cursor-pointer"><div class="text-xs font-black">Confort</div><div id="price-comfort" class="text-[11px] font-black mt-1">13.800 د.ت</div></button>
+          <button onclick="selectVehicle('grand')" id="veh-grand" class="veh-card px-2 py-2.5 rounded-2xl border-2 border-gray-100 bg-white text-center cursor-pointer"><div class="text-xs font-black">Business</div><div id="price-grand" class="text-[11px] font-black mt-1">16.500 د.ت</div></button>
+        </div>
+        <button onclick="showToast(state.lang === 'ar' ? 'تم إرسال الطلب بنجاح' : 'Commande envoyée')" class="w-full bg-taxi-yellow text-taxi-dark font-black py-3 rounded-2xl shadow-taxi text-sm cursor-pointer" data-i18n="btn_order">اطلب تاكسي الآن</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="admin-modal" class="hidden fixed inset-0 z-[90] flex items-center justify-center p-3 bg-taxi-dark/65 backdrop-blur-sm">
+    <div class="w-full max-w-md bg-white rounded-[28px] p-5 space-y-3">
+      <div class="flex items-center justify-between"><h2 class="text-sm font-black" data-i18n="admin_title">لوحة الأدمن</h2><button onclick="closeAdminModal()" class="w-8 h-8 rounded-xl bg-gray-100"><i class="fa-solid fa-xmark"></i></button></div>
+      <div class="text-xs text-gray-600 font-bold" data-i18n="no_pending">لا توجد ملفات سائقين قيد المراجعة حالياً.</div>
+    </div>
+  </div>
+
+  <script>
+    const locations = [
+      { id: 'bourguiba', ar: 'شارع الحبيب بورقيبة', fr: 'Av. Habib Bourguiba', lat: 36.8002, lng: 10.1800 },
+      { id: 'marsa', ar: 'المرسى الشاطئ', fr: 'La Marsa Plage', lat: 36.8782, lng: 10.3247 },
+      { id: 'airport', ar: 'مطار تونس قرطاج', fr: 'Aéroport Tunis-Carthage', lat: 36.8510, lng: 10.2272 },
+      { id: 'hammamet', ar: 'الحمامات الوسطى', fr: 'Hammamet Centre', lat: 36.4000, lng: 10.6167 },
+      { id: 'yasmine', ar: 'ياسمين الحمامات', fr: 'Yasmine Hammamet', lat: 36.3736, lng: 10.5347 },
+      { id: 'nabeul', ar: 'نابل', fr: 'Nabeul Centre', lat: 36.4561, lng: 10.7376 }
+    ];
+    const state = { lang: 'ar', vehicle: 'standard', pickupId: 'bourguiba', dropoffId: 'airport', pickupLatLng: [36.8002, 10.1800], dropoffLatLng: [36.8510, 10.2272], mapPinMode: 'pickup' };
+    let map = null, pickupMarker = null, dropoffMarker = null, routeLine = null;
+
+    function populateSelects() {
+      const p = document.getElementById('pickup-select'), d = document.getElementById('dropoff-select');
+      p.innerHTML = ''; d.innerHTML = '';
+      locations.forEach(l => {
+        const name = state.lang === 'ar' ? l.ar : l.fr;
+        p.innerHTML += `<option value="${l.id}" ${l.id === state.pickupId ? 'selected' : ''}>${name}</option>`;
+        d.innerHTML += `<option value="${l.id}" ${l.id === state.dropoffId ? 'selected' : ''}>${name}</option>`;
+      });
+    }
+
+    function initLeafletMap() {
+      if (typeof L === 'undefined') return;
+      map = L.map('leaflet-map', { zoomControl: false }).setView(state.pickupLatLng, 13);
+
+      // OpenStreetMap primary layer (no API key / no CARTO watermark)
+      const osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+      });
+
+      const voyagerFallback = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap &copy; CARTO'
+      });
+
+      let tileErrors = 0;
+      osmLayer.on('tileerror', () => {
+        tileErrors += 1;
+        if (tileErrors >= 3 && map && !map.hasLayer(voyagerFallback)) {
+          try { map.removeLayer(osmLayer); voyagerFallback.addTo(map); } catch (_) {}
+        }
+      });
+      osmLayer.addTo(map);
+
+      pickupMarker = L.circleMarker(state.pickupLatLng, { radius: 9, fillColor: '#10B981', color: '#FFFFFF', weight: 3, fillOpacity: 1 }).addTo(map);
+      dropoffMarker = L.circleMarker(state.dropoffLatLng, { radius: 9, fillColor: '#111827', color: '#FFCE00', weight: 3, fillOpacity: 1 }).addTo(map);
+      routeLine = L.polyline([state.pickupLatLng, state.dropoffLatLng], { color: '#111827', weight: 5, opacity: 0.88 }).addTo(map);
+
+      map.on('click', (e) => {
+        const ll = [e.latlng.lat, e.latlng.lng];
+        if (state.mapPinMode === 'pickup') { state.pickupLatLng = ll; pickupMarker.setLatLng(ll); }
+        else { state.dropoffLatLng = ll; dropoffMarker.setLatLng(ll); }
+        routeLine.setLatLngs([state.pickupLatLng, state.dropoffLatLng]);
+      });
+    }
+
+    function setMapPinMode(mode) { state.mapPinMode = mode; }
+    function locateMe() { if (map) map.setView(state.pickupLatLng, 14, { animate: true }); }
+    function updateRouteFromSelect() {
+      state.pickupId = document.getElementById('pickup-select').value;
+      state.dropoffId = document.getElementById('dropoff-select').value;
+      const p = locations.find(l => l.id === state.pickupId) || locations[0];
+      const d = locations.find(l => l.id === state.dropoffId) || locations[1];
+      state.pickupLatLng = [p.lat, p.lng]; state.dropoffLatLng = [d.lat, d.lng];
+      if (pickupMarker) pickupMarker.setLatLng(state.pickupLatLng);
+      if (dropoffMarker) dropoffMarker.setLatLng(state.dropoffLatLng);
+      if (routeLine) routeLine.setLatLngs([state.pickupLatLng, state.dropoffLatLng]);
+      if (map) map.fitBounds([state.pickupLatLng, state.dropoffLatLng], { padding: [70, 70] });
+    }
+    function selectVehicle(v) { state.vehicle = v; }
+    function toggleLanguage() {
+      state.lang = state.lang === 'ar' ? 'fr' : 'ar';
+      document.documentElement.lang = state.lang;
+      document.documentElement.dir = state.lang === 'ar' ? 'rtl' : 'ltr';
+      document.getElementById('lang-label').textContent = state.lang === 'ar' ? 'FR' : 'عربي';
+      populateSelects();
+    }
+    function switchRole(role) {}
+    function openAdminModal() { document.getElementById('admin-modal').classList.remove('hidden'); }
+    function closeAdminModal() { document.getElementById('admin-modal').classList.add('hidden'); }
+    function showToast(msg) {
+      const box = document.getElementById('toast-box');
+      box.innerHTML = `<div class="animate-toast bg-taxi-dark text-white px-4 py-2 rounded-full text-xs font-bold">${msg}</div>`;
+      box.classList.remove('hidden');
+      setTimeout(() => box.classList.add('hidden'), 2400);
+    }
+
+    populateSelects();
+    initLeafletMap();
+  </script>
+</body>
+</html>
